@@ -46,9 +46,11 @@ approve their own, and the window shows that they did.
 
 - No API keys, passwords, cookies or accounts. Nothing in this repo is secret, and it never asks for a secret.
 - No web requests. The log is saved in the game's own DataStore, readable by anyone who can edit the game.
-- Records time blocks, number of edits, names of scripts edited (kept 60 days), and which teammates are in the Studio
-  session. It doesn't record code, messages, IP addresses or hardware details.
-- Nothing is recorded until the project lead turns it on and you press Start logging. Pause stops it at any time.
+- Records time blocks, number of edits, and names of scripts edited (kept 60 days). It doesn't record code, messages, IP
+  addresses or hardware details.
+- Teammates in the same Studio session are added to the list by username so missing work shows up. No times are kept for
+  anyone who hasn't pressed Start logging.
+- None of your work is recorded until the project lead turns it on and you press Start logging. Pause stops it at any time.
 - The history script reads only message times from your session logs, and checks its result before writing it.
 
 What it can't do: stop a teammate with edit access from changing the log with their own script. Only give edit access to

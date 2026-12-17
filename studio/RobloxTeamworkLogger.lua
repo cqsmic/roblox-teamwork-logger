@@ -6,6 +6,7 @@
 --   * Makes no web requests, holds no keys or passwords, and never downloads or runs other code.
 --   * Records nothing until the project lead turns it on for the game AND you press Start logging.
 --   * Records 5-minute blocks (hands-on / AI / open), a count of edits, and names of scripts you edit. Never their contents.
+--   * Teammates in the same Studio session are only added to the list by username, so missing work shows up. No times are kept.
 
 local STORE = "WorkLog_v1"
 local SLOTS = 288 -- 5-minute blocks in a day, UTC
@@ -121,9 +122,9 @@ end
 
 -- Totals for one person over all their accounts. from/to are "YYYY-MM-DD" or nil.
 local function totals(accounts, rates, from, to)
-	local t = { hands = 0, ai = 0, claimed = 0, seen = 0, edits = 0, points = 0, pending = 0, live = 0, days = {}, devices = {}, work = {}, scripts = {} }
+	local t = { hands = 0, ai = 0, claimed = 0, edits = 0, points = 0, pending = 0, live = 0, days = {}, devices = {}, work = {}, scripts = {} }
 	local function inside(d) return (not from or d >= from) and (not to or d <= to) end
-	local byDay, pend, seen = {}, {}, {}
+	local byDay, pend = {}, {}
 	for _, uid in accounts do
 		local rec = records[uid] or {}
 		for id, dev in rec.devices or {} do
@@ -153,11 +154,6 @@ local function totals(accounts, rates, from, to)
 				table.insert(t.work, { uid = uid, w = w, ok = ok })
 			end
 		end
-		for day, by in rec.seen or {} do
-			if inside(day) then
-				for _, s in by do seen[day] = merge(seen[day], s) end
-			end
-		end
 	end
 	table.sort(t.devices, function(a, b)
 		if a.uid ~= b.uid then return a.uid < b.uid end
@@ -173,7 +169,6 @@ local function totals(accounts, rates, from, to)
 		local c, base = count(merge(byDay[day], s)), count(byDay[day])
 		t.pending += (c.h - base.h) / 12 * rates.hands + (c.a - base.a) / 12 * rates.ai
 	end
-	for _, s in seen do t.seen += count(s).p / 12 end
 	t.points = (t.hands + t.claimed) * rates.hands + t.ai * rates.ai
 	return t
 end
@@ -195,14 +190,16 @@ local function update(k, uid, fn)
 	return nil, tostring(err)
 end
 
+local joined = {}
 local function joinTeam(uid)
-	if settings.team and table.find(settings.team, uid) then return end
-	local s = update("Settings", nil, function(s)
+	if joined[uid] or settings.team and table.find(settings.team, uid) then return end
+	local s, err = update("Settings", nil, function(s)
 		s.team = s.team or {}
 		if table.find(s.team, uid) then return nil end
 		table.insert(s.team, uid)
 		return s
 	end)
+	if not err then joined[uid] = true end
 	if s then settings = s end
 end
 
@@ -239,7 +236,7 @@ if type(deviceId) ~= "string" then
 end
 local session = string.sub(Http:GenerateGUID(false), 1, 6)
 local running, started, status = true, false, "not started"
-local mine, others, conns = {}, {}, {}
+local mine, conns = {}, {}
 local aiOpen, lastAI = false, 0
 
 local function active() return running and started and consent and settings.enabled and not paused end
@@ -337,20 +334,6 @@ local function save()
 		if not err then
 			for day in mine do if day < utcDay(now) then mine[day] = nil end end
 		end
-	end
-	for uid, days in others do
-		joinTeam(uid)
-		local _, err = update("User_" .. uid, uid, function(rec)
-			local p = Players:GetPlayerByUserId(uid)
-			rec.name = p and p.Name or rec.name
-			rec.seen = rec.seen or {}
-			for day, slots in days do
-				rec.seen[day] = rec.seen[day] or {}
-				rec.seen[day][tostring(me)] = merge(rec.seen[day][tostring(me)], pack(slots))
-			end
-			return rec
-		end)
-		if not err then others[uid] = nil end
 	end
 end
 
@@ -636,7 +619,7 @@ local function drawPeople()
 		if t.pending > 0 then label(f, comma(t.pending) .. " points waiting for approval", 13, C.warn) end
 		if r.left then label(f, "Left out of the split by " .. r.left.by .. " on " .. os.date("%d %b", r.left.at), 13, C.warn) end
 		if t.live == 0 then
-			label(f, "No logger installed yet." .. (t.seen > 0 and (" Seen in Studio for " .. hrs(t.seen) .. " (worth 0 points: being open isn't work).") or ""), 13, C.warn)
+			label(f, "No logger running yet, so their work isn't counted.", 13, C.warn)
 		end
 		local function item(text, ok, uid, field, id)
 			local line = rowOf(f)
@@ -851,12 +834,7 @@ function begin()
 					mark(os.clock() - lastAI > 300 and "h" or "a")
 				end
 				for _, p in Players:GetPlayers() do
-					if p.UserId ~= me and p.UserId > 0 then
-						local day = utcDay(os.time())
-						others[p.UserId] = others[p.UserId] or {}
-						others[p.UserId][day] = others[p.UserId][day] or expand("")
-						others[p.UserId][day][utcSlot(os.time())] = "p"
-					end
+					if p.UserId ~= me and p.UserId > 0 then joinTeam(p.UserId) end
 				end
 			end
 			if since >= SAVE_EVERY then
