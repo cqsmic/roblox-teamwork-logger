@@ -1,0 +1,12 @@
+{
+  "name": "roblox-teamwork-logger",
+  "description": "Work log and revenue shares for Roblox teams",
+  "owner": { "name": "Roblox Teamwork Logger" },
+  "plugins": [
+    {
+      "name": "roblox-teamwork-logger",
+      "source": "./",
+      "description": "Logs who worked on a Roblox game, per account and device, and turns it into shares for splitting revenue."
+    }
+  ]
+}

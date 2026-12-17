@@ -1,0 +1,16 @@
+# Never share keys, work history, logs or game files
+.env*
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*
+*history*.txt
+.roblox-teamwork-logger-id
+*.jsonl
+*.log
+*.rbxl
+*.rbxlx
+.claude/
+__pycache__/
+.DS_Store

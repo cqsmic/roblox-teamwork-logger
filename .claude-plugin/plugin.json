@@ -1,0 +1,7 @@
+{
+  "name": "roblox-teamwork-logger",
+  "version": "1.0.0",
+  "description": "Logs who worked on a Roblox game, per account and device, separates hands-on from AI work, and turns it into shares for splitting revenue.",
+  "author": { "name": "Roblox Teamwork Logger" },
+  "keywords": ["roblox", "roblox-studio", "time-tracking", "team", "revenue-share"]
+}
