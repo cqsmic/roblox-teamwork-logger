@@ -4,15 +4,17 @@
 -- What it can touch, so you can check it yourself:
 --   * Writes only to the open game's own DataStore "WorkLog_v1" and to this plugin's local settings.
 --   * Makes no web requests, holds no keys or passwords, and never downloads or runs other code.
---   * Records nothing until the project lead turns it on for the game AND you press Start logging.
+--   * Records nothing live until the project lead turns it on for the game AND you press Start logging.
 --   * Records 5-minute blocks (hands-on / AI / open), a count of edits, and names of scripts you edit. Never their contents.
---   * Teammates in the same Studio session are only added to the list by username, so missing work shows up. No times are kept.
+--   * Teammates in the same Studio session are only added to the list by username, so missing work shows up.
+--   * The project lead can import the place's version history, which Roblox already shows to everyone who can edit the game.
 
 local STORE = "WorkLog_v1"
 local SLOTS = 288 -- 5-minute blocks in a day, UTC
-local RANK = { ["."] = 0, p = 1, a = 2, h = 3 }
+-- p = Studio open, t = a version was saved with others in the session, s = saved alone, a = AI working, h = hands-on
+local RANK = { ["."] = 0, p = 1, t = 2, s = 3, a = 4, h = 5 }
 local SAVE_EVERY = 120
-local RATES = { hands = 10, ai = 3 }
+local RATES = { hands = 10, ai = 3, alone = 3, together = 0 }
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -47,7 +49,7 @@ if game.GameId == 0 then return end -- not a published game, so there is nowhere
 ----------------------------------------------------------------- time blocks
 local function expand(rle)
 	local out, n = {}, 0
-	for ch, count in string.gmatch(rle, "([%.pah])(%d*)") do
+	for ch, count in string.gmatch(rle, "([%.ptsah])(%d*)") do
 		for _ = 1, math.min(tonumber(count) or 1, SLOTS) do
 			n += 1
 			if n <= SLOTS then out[n] = ch end
@@ -79,11 +81,21 @@ local function merge(a, b)
 end
 
 local function count(rle)
-	local c = { h = 0, a = 0, p = 0 }
+	local c = { h = 0, a = 0, s = 0, t = 0, p = 0 }
 	for _, ch in expand(rle or "") do
 		if c[ch] then c[ch] += 1 end
 	end
 	return c
+end
+
+-- Rates saved before version history could be imported have no values for saves.
+local function ratesOf(r)
+	local out = table.clone(RATES)
+	for k, v in r or {} do out[k] = v end
+	return out
+end
+local function value(c, rates)
+	return (c.h * rates.hands + c.a * rates.ai + c.s * rates.alone + c.t * rates.together) / 12
 end
 
 local function utcDay(t) return os.date("!%Y-%m-%d", t) end
@@ -122,20 +134,22 @@ end
 
 -- Totals for one person over all their accounts. from/to are "YYYY-MM-DD" or nil.
 local function totals(accounts, rates, from, to)
-	local t = { hands = 0, ai = 0, claimed = 0, edits = 0, points = 0, pending = 0, live = 0, days = {}, devices = {}, work = {}, scripts = {} }
+	local t = { hands = 0, ai = 0, alone = 0, together = 0, claimed = 0, edits = 0, points = 0, pending = 0, live = 0, days = {}, devices = {}, work = {}, scripts = {} }
 	local function inside(d) return (not from or d >= from) and (not to or d <= to) end
 	local byDay, pend = {}, {}
 	for _, uid in accounts do
 		local rec = records[uid] or {}
 		for id, dev in rec.devices or {} do
 			local ok = not dev.imp or approvedBy(dev, uid) ~= nil
-			local row = { uid = uid, id = id, dev = dev, hands = 0, ai = 0, ok = ok }
+			local row = { uid = uid, id = id, dev = dev, hands = 0, ai = 0, alone = 0, together = 0, ok = ok }
 			if not dev.imp then t.live += 1 end
 			for day, d in dev.days or {} do
 				if inside(day) then
 					local c = count(d.s)
 					row.hands += c.h / 12
 					row.ai += c.a / 12
+					row.alone += c.s / 12
+					row.together += c.t / 12
 					local into = ok and byDay or pend
 					into[day] = merge(into[day], d.s)
 					for _, n in d.e or {} do t.edits += n end
@@ -163,13 +177,15 @@ local function totals(accounts, rates, from, to)
 		local c = count(s)
 		t.hands += c.h / 12
 		t.ai += c.a / 12
-		t.days[day] = { hands = c.h / 12, ai = c.a / 12 }
+		t.alone += c.s / 12
+		t.together += c.t / 12
+		t.points += value(c, rates)
+		t.days[day] = { hands = c.h / 12, ai = c.a / 12, saved = (c.s + c.t) / 12 }
 	end
 	for day, s in pend do -- only what approval would add on top of time that already counts
-		local c, base = count(merge(byDay[day], s)), count(byDay[day])
-		t.pending += (c.h - base.h) / 12 * rates.hands + (c.a - base.a) / 12 * rates.ai
+		t.pending += value(count(merge(byDay[day], s)), rates) - value(count(byDay[day]), rates)
 	end
-	t.points = (t.hands + t.claimed) * rates.hands + t.ai * rates.ai
+	t.points += t.claimed * rates.hands
 	return t
 end
 
@@ -203,6 +219,11 @@ local function joinTeam(uid)
 	if s then settings = s end
 end
 
+local function fetchName(id)
+	local ok, name = pcall(function() return Players:GetNameFromUserIdAsync(id) end)
+	return ok and name or nil -- a deleted account has no name
+end
+
 local loadErr
 local function load()
 	local ok, err = pcall(function()
@@ -216,10 +237,10 @@ local function load()
 		if s.enabled then
 			for _, id in ids do
 				recs[id] = store:GetAsync("User_" .. id) or {}
-				names[id] = recs[id].name or names[id] or Players:GetNameFromUserIdAsync(id)
+				names[id] = recs[id].name or names[id] or fetchName(id)
 			end
 		end
-		names[me] = names[me] or Players:GetNameFromUserIdAsync(me)
+		names[me] = names[me] or fetchName(me)
 		settings, records = s, recs
 	end)
 	loadErr = not ok and tostring(err) or nil
@@ -366,23 +387,12 @@ local function addWork(title, hours, day)
 end
 
 -- Text from worklog_history.py. Each PC has its own id, so history from a second PC is added, never swapped in.
-local function importHistory(text)
-	local pc = string.match(text, "pc=(%x+)") or "manual"
-	local label = string.match(text, "name=([%w _%-]+)")
-	local days, n, limit = {}, 0, utcDay(os.time() + 86400)
-	for day, rle in string.gmatch(text, "(%d%d%d%d%-%d%d%-%d%d) ([%.pah%d]+)") do
-		if day >= "2006-01-01" and day <= limit and n < 3000 then
-			days[day] = pack(expand(rle))
-			n += 1
-		end
-	end
-	if n == 0 then return 0 end
-	update("User_" .. me, me, function(rec)
-		rec.name = names[me] or rec.name
+local function putPast(uid, id, label, days)
+	update("User_" .. uid, uid, function(rec)
+		rec.name = names[uid] or rec.name
 		rec.devices = rec.devices or {}
-		local id = "pc_" .. string.sub(pc, 1, 12)
 		local dev = rec.devices[id] or { n = 0, imp = true, first = os.time(), days = {} }
-		dev.label = "Past work, " .. string.sub(label or "imported", 1, 30)
+		dev.label = label
 		dev.last = os.time()
 		for day, s in days do
 			local was = dev.days[day] and dev.days[day].s or ""
@@ -395,6 +405,41 @@ local function importHistory(text)
 		rec.devices[id] = dev
 		return rec
 	end)
+end
+
+local function importHistory(text)
+	local pc = string.match(text, "pc=(%x+)") or "manual"
+	local label = string.match(text, "name=([%w _%-]+)")
+	local days, n, limit = {}, 0, utcDay(os.time() + 86400)
+	for day, rle in string.gmatch(text, "(%d%d%d%d%-%d%d%-%d%d) ([%.pah%d]+)") do
+		if day >= "2006-01-01" and day <= limit and n < 3000 then
+			days[day] = pack(expand(rle))
+			n += 1
+		end
+	end
+	if n == 0 then return 0 end
+	putPast(me, "pc_" .. string.sub(pc, 1, 12), "Past work, " .. string.sub(label or "imported", 1, 30), days)
+	return n
+end
+
+-- Text from worklog_versions.py: the whole team's saved versions of one place. Project lead only.
+local function importSaves(text)
+	if not isLead() then return 0 end
+	local place, limit = string.match(text, "place=(%d+)"), utcDay(os.time() + 86400)
+	local people, uid, n = {}, nil, 0
+	for part in string.gmatch(text, "[^;]+") do
+		uid = tonumber(string.match(part, "^%s*u(%d+)%s*$")) or uid
+		local day, rle = string.match(part, "(%d%d%d%d%-%d%d%-%d%d) ([%.st%d]+)")
+		if uid and day and day >= "2006-01-01" and day <= limit and n < 20000 then
+			people[uid] = people[uid] or {}
+			people[uid][day] = pack(expand(rle))
+			n += 1
+		end
+	end
+	for id, days in people do
+		putPast(id, "saves_" .. string.sub(place or "0", 1, 20), "Saved versions of the game", days)
+		joinTeam(id)
+	end
 	return n
 end
 
@@ -567,19 +612,20 @@ local RECORDS = "Saved for everyone on this project to see: 5-minute blocks (han
 
 local function drawPeople()
 	local from, to = range()
-	local rates, out = settings.rates or RATES, settings.excluded or {}
+	local rates, out = ratesOf(settings.rates), settings.excluded or {}
 	local groups = {}
 	for uid in records do
 		local p = person(uid)
 		groups[p] = groups[p] or {}
 		table.insert(groups[p], uid)
 	end
-	local rows, total, gaps = {}, 0, {}
+	local rows, total, gaps, unclear = {}, 0, {}, 0
 	for p, accounts in groups do
 		local t = totals(accounts, rates, from, to)
 		local left = out[tostring(p)]
 		if not left then
 			total += t.points
+			unclear = math.max(unclear, t.together)
 			if t.live == 0 then table.insert(gaps, nameOf(p) .. " (no logger)") end
 			if t.pending > 0 then table.insert(gaps, nameOf(p) .. " (waiting for approval)") end
 		end
@@ -605,6 +651,10 @@ local function drawPeople()
 		label(split, "NOT FINAL. Still missing: " .. table.concat(gaps, ", ") .. ". Don't pay from these shares yet.", 13, C.warn, true)
 	end
 
+	if unclear > 0 and rates.together == 0 then
+		label(split, "Time saved with others in Studio counts as 0 points right now. Roblox doesn't say who made those changes, so agree on a value as a team.", 13, C.warn)
+	end
+
 	for _, r in rows do
 		local t = r.t
 		local f = card(page)
@@ -616,10 +666,13 @@ local function drawPeople()
 			label(f, "Also works as: " .. table.concat(also, ", "), 13, C.dim)
 		end
 		label(f, "Hands-on " .. hrs(t.hands) .. "  |  AI " .. hrs(t.ai) .. "  |  Approved extra work " .. hrs(t.claimed) .. "  |  " .. comma(t.edits) .. " edits", 13, C.dim)
+		if t.alone + t.together > 0 then
+			label(f, "Only known from saved versions: " .. hrs(t.alone) .. " alone  |  " .. hrs(t.together) .. " with others in Studio", 13, C.dim)
+		end
 		if t.pending > 0 then label(f, comma(t.pending) .. " points waiting for approval", 13, C.warn) end
 		if r.left then label(f, "Left out of the split by " .. r.left.by .. " on " .. os.date("%d %b", r.left.at), 13, C.warn) end
 		if t.live == 0 then
-			label(f, "No logger running yet, so their work isn't counted.", 13, C.warn)
+			label(f, "No logger running yet, so only past work shows here.", 13, C.warn)
 		end
 		local function item(text, ok, uid, field, id)
 			local line = rowOf(f)
@@ -631,7 +684,7 @@ local function drawPeople()
 		end
 		for _, d in t.devices do
 			local who = #r.accounts > 1 and (nameOf(d.uid) .. ", ") or ""
-			item(who .. d.dev.label .. ": " .. hrs(d.hands) .. " hands-on, " .. hrs(d.ai) .. " AI, last " .. (d.dev.imp and "import " or "used ") .. os.date("%d %b %H:%M", d.dev.last or 0) .. (d.dev.imp and noteOf(d.dev, d.uid) or ""), d.ok, d.uid, "device", d.id)
+			item(who .. d.dev.label .. ": " .. (d.alone + d.together > 0 and (hrs(d.alone) .. " alone, " .. hrs(d.together) .. " with others") or (hrs(d.hands) .. " hands-on, " .. hrs(d.ai) .. " AI")) .. ", last " .. (d.dev.imp and "import " or "used ") .. os.date("%d %b %H:%M", d.dev.last or 0) .. (d.dev.imp and noteOf(d.dev, d.uid) or ""), d.ok, d.uid, "device", d.id)
 		end
 		for _, w in t.work do
 			item(w.w.date .. "  " .. w.w.title .. "  (" .. hrs(w.w.hours) .. ")" .. noteOf(w.w, w.uid), w.ok, w.uid, "work", w.w.id)
@@ -641,14 +694,14 @@ local function drawPeople()
 		table.sort(keys, function(a, b) return a > b end)
 		for i = 1, math.min(5, #keys) do
 			local x, s = t.days[keys[i]], t.scripts[keys[i]]
-			label(f, keys[i] .. "  hands-on " .. hrs(x.hands) .. ", AI " .. hrs(x.ai) .. (s and ("  scripts: " .. table.concat(s, ", ", 1, math.min(6, #s))) or ""), 12, C.dim)
+			label(f, keys[i] .. "  hands-on " .. hrs(x.hands) .. ", AI " .. hrs(x.ai) .. (x.saved > 0 and (", saves only " .. hrs(x.saved)) or "") .. (s and ("  scripts: " .. table.concat(s, ", ", 1, math.min(6, #s))) or ""), 12, C.dim)
 		end
 	end
 	return rows
 end
 
 local function drawLead(rows)
-	local rates = settings.rates or RATES
+	local rates = ratesOf(settings.rates)
 	local f = card(page)
 	label(f, "Project lead", 15, C.text, true)
 	label(f, "Only " .. nameOf(lead) .. " sees this. People in the split:", 12, C.dim)
@@ -699,11 +752,19 @@ local function drawLead(rows)
 	label(rr, "hands-on", 13, C.dim).Size = UDim2.fromOffset(70, 0)
 	local r2 = box(rr, "AI", 70, tostring(rates.ai))
 	label(rr, "AI", 13, C.dim).Size = UDim2.fromOffset(30, 0)
+	local r3 = box(rr, "Saved alone", 70, tostring(rates.alone))
+	label(rr, "saved alone", 13, C.dim).Size = UDim2.fromOffset(80, 0)
+	local r4 = box(rr, "Saved with others", 70, tostring(rates.together))
+	label(rr, "saved with others", 13, C.dim).Size = UDim2.fromOffset(110, 0)
 	button(rr, "Save values", 100, function()
-		local a, b = tonumber(r1.Text), tonumber(r2.Text)
-		if not a or not b or a < 0 or b < 0 or a > 1e6 or b > 1e6 then return end
+		local v = {}
+		for k, b in { hands = r1, ai = r2, alone = r3, together = r4 } do
+			v[k] = tonumber(b.Text)
+			if not v[k] or v[k] < 0 or v[k] > 1e6 then return end
+		end
+		v.by, v.at = nameOf(me), os.time()
 		setSettings(function(s)
-			s.rates = { hands = a, ai = b, by = nameOf(me), at = os.time() }
+			s.rates = v
 			return s
 		end)
 		draw()
@@ -798,16 +859,17 @@ function draw()
 		joinTeam(me)
 		reload()
 	end)
-	label(add, "Past work with Claude Code: run the history step on each PC you used, then paste its text here. It needs approval too.", 12, C.dim)
+	label(add, "Past work with Claude Code: run the history step on each PC you used, then paste its text here. It needs approval too." .. (isLead() and " You can also paste the whole team's saved versions of the game (the versions step)." or ""), 12, C.dim)
 	local ir = rowOf(add)
 	local paste = box(ir, "Paste history here", 300)
 	button(ir, "Import", 80, function()
-		if importHistory(paste.Text) == 0 then
+		local saves = string.match(paste.Text, "^%s*saves1 ") ~= nil
+		if (saves and importSaves or importHistory)(paste.Text) == 0 then
 			paste.Text = ""
-			paste.PlaceholderText = "No history found in that text"
+			paste.PlaceholderText = saves and not isLead() and "Only the project lead can import saves" or "No history found in that text"
 			return
 		end
-		joinTeam(me)
+		if not saves then joinTeam(me) end
 		reload()
 	end)
 

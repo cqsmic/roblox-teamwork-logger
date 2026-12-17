@@ -19,10 +19,21 @@ In Studio, open the game and click **Teamwork Logger** in the Plugins tab. The p
 presses **Turn on for this game** once. Everyone then presses **Start logging** on each PC they use. The game needs
 File > Experience Settings > Security > **Enable Studio Access to API Services**.
 
-## Past work and other PCs
+## Past work
 
-Live logging starts when you install it. For earlier work done with Claude Code, run `/roblox-teamwork-logger:history` on **each**
+Live logging starts when you install it. Two steps rebuild what came before.
+
+**1. Every saved version of the game, for the whole team.** With the game open in Studio, one person runs
+`/roblox-teamwork-logger:versions`. It reads Roblox's own version history: when each version was saved and who was in the session, on any
+PC. The project lead pastes the result into the Teamwork Logger window, and each person's part needs approval.
+
+It shows when people worked, not what they changed. When several people were in the session, Roblox doesn't record who made the
+change, so that time is listed separately and worth 0 points until your team agrees on a value.
+
+**2. Claude Code sessions, per PC.** This adds the split between hands-on and AI work. Run `/roblox-teamwork-logger:history` on **each**
 PC you used, then paste the text into the Teamwork Logger window. Time on two PCs at once counts once.
+
+Do both steps for everyone before you compare shares. Someone with only saved versions will look like they did less.
 
 Claude Code deletes old session logs (after 30 days by default) when it starts. On a PC you haven't used in a while, copy
 the `.claude/projects` folder in your user folder somewhere safe **before** opening Claude Code, then point the script at
@@ -36,6 +47,8 @@ Used two Roblox accounts? The project lead can link them so they count as one pe
 |---|---|
 | Hands-on | 10 |
 | AI working on its own | 3 |
+| Only a saved version, alone in the session | 3 |
+| Only a saved version, with others in the session | 0 |
 | Studio just open | 0 |
 
 These are starting values. Agree on your own as a team, and the project lead sets them in the window. Points measure time,
@@ -45,12 +58,15 @@ approve their own, and the window shows that they did.
 ## Privacy and security
 
 - No API keys, passwords, cookies or accounts. Nothing in this repo is secret, and it never asks for a secret.
-- No web requests. The log is saved in the game's own DataStore, readable by anyone who can edit the game.
+- The Studio plugin makes no web requests. The versions step asks Roblox for the version history through Studio's built-in MCP
+  server, with the access you gave Studio. It only reads.
+- The log is saved in the game's own DataStore, readable by anyone who can edit the game.
 - Records time blocks, number of edits, and names of scripts edited (kept 60 days). It doesn't record code, messages, IP
   addresses or hardware details.
-- Teammates in the same Studio session are added to the list by username so missing work shows up. No times are kept for
-  anyone who hasn't pressed Start logging.
-- None of your work is recorded until the project lead turns it on and you press Start logging. Pause stops it at any time.
+- Teammates in the same Studio session are added to the list by username so missing work shows up.
+- The project lead can import the version history for everyone, including people who haven't pressed Start logging. Roblox already
+  shows that history to everyone who can edit the game.
+- Live logging doesn't start until the project lead turns it on and you press Start logging. Pause stops it at any time.
 - The history script reads only message times from your session logs, and checks its result before writing it.
 
 What it can't do: stop a teammate with edit access from changing the log with their own script. Only give edit access to

@@ -16,7 +16,7 @@ PATTERNS = {
     "Roblox id": r"(?<![\d.])\d{8,}(?![\d.])",
     "work history": r"worklog1 pc=[0-9a-f]+ name=[\w -]+; \d{4}-",
 }
-BAD_FILES = re.compile(r"(?i)^(\.env.*|.*\.(pem|key|pfx|p12|jsonl|rbxl|rbxlx|log)|.*history.*\.txt|credentials.*|\.roblox-teamwork-logger-id)$")
+BAD_FILES = re.compile(r"(?i)^(\.env.*|.*\.(pem|key|pfx|p12|jsonl|rbxl|rbxlx|log)|.*(history|versions).*\.txt|credentials.*|\.roblox-teamwork-logger-id)$")
 words = {f"your word '{w}'": "(?i)" + re.escape(w) for w in sys.argv[1:]}
 
 found = checked = 0

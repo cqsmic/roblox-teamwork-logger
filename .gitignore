@@ -6,6 +6,7 @@
 *.p12
 credentials*
 *history*.txt
+*versions*.txt
 .roblox-teamwork-logger-id
 *.jsonl
 *.log
