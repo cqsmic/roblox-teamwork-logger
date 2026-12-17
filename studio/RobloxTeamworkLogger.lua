@@ -14,6 +14,7 @@ local SLOTS = 288 -- 5-minute blocks in a day, UTC
 -- p = Studio open, t = a version was saved with others in the session, s = saved alone, a = AI working, h = hands-on
 local RANK = { ["."] = 0, p = 1, t = 2, s = 3, a = 4, h = 5 }
 local SAVE_EVERY = 120
+local REFRESH_EVERY = 60 -- while the window is open
 local RATES = { hands = 10, ai = 3, alone = 3, together = 0 }
 
 local Players = game:GetService("Players")
@@ -225,25 +226,27 @@ local function fetchName(id)
 end
 
 local loadErr
-local function load()
-	local ok, err = pcall(function()
-		store = store or DSS:GetDataStore(STORE)
-		local s = store:GetAsync("Settings") or {}
-		local ids, recs = {}, {}
-		local function add(id) if id and not table.find(ids, id) then table.insert(ids, id) end end
-		add(lead)
-		for _, id in s.team or {} do add(id) end
-		for alt, main in s.links or {} do add(tonumber(alt)) add(main) end
-		if s.enabled then
-			for _, id in ids do
-				recs[id] = store:GetAsync("User_" .. id) or {}
-				names[id] = recs[id].name or names[id] or fetchName(id)
-			end
+local function read()
+	store = store or DSS:GetDataStore(STORE)
+	local s = store:GetAsync("Settings") or {}
+	local ids, recs = {}, {}
+	local function add(id) if id and not table.find(ids, id) then table.insert(ids, id) end end
+	add(lead)
+	for _, id in s.team or {} do add(id) end
+	for alt, main in s.links or {} do add(tonumber(alt)) add(main) end
+	if s.enabled then
+		for _, id in ids do
+			recs[id] = store:GetAsync("User_" .. id) or {}
+			names[id] = recs[id].name or names[id] or fetchName(id)
 		end
-		names[me] = names[me] or fetchName(me)
-		settings, records = s, recs
-	end)
-	loadErr = not ok and tostring(err) or nil
+	end
+	names[me] = names[me] or fetchName(me)
+	return s, recs
+end
+local function load()
+	local ok, s, recs = pcall(read)
+	if ok then settings, records = s, recs end
+	loadErr = not ok and tostring(s) or nil
 end
 
 ----------------------------------------------------------------- recorder
@@ -469,7 +472,7 @@ scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 scroll.CanvasSize = UDim2.new()
 scroll.Parent = host
 
-local order, busy = 0, false
+local order, busy, clicks, boxes = 0, false, 0, {}
 local function pad(p, n)
 	local u = Instance.new("UIPadding")
 	u.PaddingTop, u.PaddingBottom, u.PaddingLeft, u.PaddingRight = UDim.new(0, n), UDim.new(0, n), UDim.new(0, n), UDim.new(0, n)
@@ -554,6 +557,7 @@ local function button(parent, text, w, fn, lit)
 	b.Activated:Connect(function()
 		if busy then return end
 		busy = true
+		clicks += 1
 		local ok, err = pcall(fn)
 		busy = false
 		if not ok then warn("[Teamwork Logger] " .. tostring(err)) end
@@ -570,6 +574,7 @@ local function box(parent, hint, w, value)
 	b.Text = value or ""
 	b.ClipsDescendants = true
 	b.Parent = parent
+	boxes[b] = b.Text
 	return b
 end
 
@@ -772,8 +777,10 @@ local function drawLead(rows)
 end
 
 function draw()
+	local at = scroll.CanvasPosition
 	if page then page:Destroy() end
-	order, headLine = 0, nil
+	order, headLine, boxes = 0, nil, {}
+	task.delay(0.1, function() scroll.CanvasPosition = at end) -- keep the place you scrolled to
 	page = Instance.new("Frame")
 	page.Size = UDim2.fromScale(1, 0)
 	page.AutomaticSize = Enum.AutomaticSize.Y
@@ -908,6 +915,34 @@ function begin()
 	end)
 end
 
+local function same(a, b)
+	if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+	for k, v in a do if not same(v, b[k]) then return false end end
+	for k in b do if a[k] == nil then return false end end
+	return true
+end
+local function typing()
+	for b, was in boxes do
+		if b:IsFocused() or b.Text ~= was then return true end
+	end
+	return false
+end
+
+-- Shows what teammates saved. Waits while you are typing, and gives way if you press a button meanwhile.
+local refreshing = false
+local function refresh()
+	if refreshing or busy or loadErr or not host.Enabled or typing() then return end
+	refreshing = true
+	local before = clicks
+	local ok, s, recs = pcall(read)
+	refreshing = false
+	if not ok or not running or busy or clicks ~= before or typing() then return end
+	if same(s, settings) and same(recs, records) then return end
+	settings, records = s, recs
+	if consent then begin() end
+	draw()
+end
+
 plugin.Unloading:Connect(function()
 	running = false
 	for _, c in conns do c:Disconnect() end
@@ -922,3 +957,8 @@ if consent and settings.enabled then
 end
 draw()
 if settings.enabled and not consent then host.Enabled = true end
+on(host:GetPropertyChangedSignal("Enabled"), refresh)
+while running do
+	task.wait(REFRESH_EVERY)
+	refresh()
+end

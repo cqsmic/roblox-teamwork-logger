@@ -16,7 +16,8 @@ Then run `/roblox-teamwork-logger:setup` and restart Studio. Without Claude Code
 plugins folder (Plugins tab > Plugins Folder) and restart Studio.
 
 In Studio, open the game and click **Teamwork Logger** in the Plugins tab. The project lead (the owner of the game or its group)
-presses **Turn on for this game** once. Everyone then presses **Start logging** on each PC they use. The game needs
+presses **Turn on for this game** once. Everyone then presses **Start logging** on each PC they use. An open window shows
+what teammates saved or approved within about a minute. The game needs
 File > Experience Settings > Security > **Enable Studio Access to API Services**.
 
 ## Past work
