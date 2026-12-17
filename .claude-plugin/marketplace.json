@@ -1,7 +1,7 @@
 {
   "name": "roblox-teamwork-logger",
   "description": "Work log and revenue shares for Roblox teams",
-  "owner": { "name": "Roblox Teamwork Logger" },
+  "owner": { "name": "cqsmic", "url": "https://github.com/cqsmic" },
   "plugins": [
     {
       "name": "roblox-teamwork-logger",
