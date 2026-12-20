@@ -12,7 +12,7 @@ open in Roblox Studio.
 2. Run it again with that place: `python "${CLAUDE_PLUGIN_ROOT}/scripts/worklog_versions.py" --place <place ID>`
 3. Report days and hours per person, and the path of the text file it wrote.
 4. Tell the project lead to open the Teamwork Logger window in Studio, paste the text into **Paste history here**, and press
-   **Import**. Only the project lead can import it. Each person's part then needs approval.
+   **Import**. Only the project lead can import it. Each person's part then needs the lead's approval.
 
 If Roblox refuses, the user allows `universe.place:read` themselves in Studio's Assistant settings > MCP Permissions.
 

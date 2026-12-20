@@ -5,7 +5,8 @@
 --   * Writes only to the open game's own DataStore "WorkLog_v1" and to this plugin's local settings.
 --   * Makes no web requests, holds no keys or passwords, and never downloads or runs other code.
 --   * Records nothing live until the project lead turns it on for the game AND you press Start logging.
---   * Records 5-minute blocks (hands-on / AI / open), a count of edits, and names of scripts you edit. Never their contents.
+--   * Records 5-minute blocks (hands-on / AI / open), how much was changed, added and removed, and names of scripts you edit.
+--     Never their contents.
 --   * Teammates in the same Studio session are only added to the list by username, so missing work shows up.
 --   * The project lead can import the place's version history, which Roblox already shows to everyone who can edit the game.
 
@@ -13,9 +14,10 @@ local STORE = "WorkLog_v1"
 local SLOTS = 288 -- 5-minute blocks in a day, UTC
 -- p = Studio open, t = a version was saved with others in the session, s = saved alone, a = AI working, h = hands-on
 local RANK = { ["."] = 0, p = 1, t = 2, s = 3, a = 4, h = 5 }
+local VERSION = 2 -- of the rules for what counts as hands-on
 local SAVE_EVERY = 120
 local REFRESH_EVERY = 60 -- while the window is open
-local RATES = { hands = 10, ai = 3, alone = 3, together = 0 }
+local RATES = { hands = 10, ai = 3, alone = 3, together = 0, aiDay = 8 } -- aiDay: AI hours a day that earn points
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -96,10 +98,17 @@ local function ratesOf(r)
 	return out
 end
 local function value(c, rates)
-	return (c.h * rates.hands + c.a * rates.ai + c.s * rates.alone + c.t * rates.together) / 12
+	return (c.h * rates.hands + math.min(c.a, rates.aiDay * 12) * rates.ai + c.s * rates.alone + c.t * rates.together) / 12
 end
+local function noOpen(rle) return (pack(expand((string.gsub(rle or "", "p", "."))))) end -- leaves out "Studio open"
 
 local function utcDay(t) return os.date("!%Y-%m-%d", t) end
+-- The Monday of a day's week, as "YYYY-MM-DD".
+local function weekOf(day)
+	local y, m, d = string.match(day, "(%d+)-(%d+)-(%d+)")
+	local t = DateTime.fromUniversalTime(tonumber(y), tonumber(m), tonumber(d), 12).UnixTimestamp
+	return utcDay(t - (os.date("!*t", t).wday + 5) % 7 * 86400)
+end
 local function utcSlot(t) local d = os.date("!*t", t) return (d.hour * 60 + d.min) // 5 + 1 end
 
 ----------------------------------------------------------------- who is who
@@ -121,28 +130,46 @@ local function person(uid)
 end
 local function isLead() return lead ~= nil and person(me) == person(lead) end
 
--- Returns the approver's UserId, or nil. Nobody can approve their own work, from any linked account,
--- except the project lead, and then the window says so.
-local function approvedBy(item, owner)
-	local own
+-- Returns the approver's UserId, or nil. Only the project lead's approval counts, so teammates can't approve each other.
+-- The lead can approve their own work, and then the window says so.
+local function approvedBy(item)
 	for uid in item.ok or {} do
 		uid = tonumber(uid)
-		if person(uid) ~= person(owner) then return uid end
-		if lead and person(uid) == person(lead) then own = uid end
+		if lead and person(uid) == person(lead) then return uid end
 	end
-	return own
+	return nil
+end
+
+-- The approved and the declined part of one logged day. Time logged after the approval is not in it.
+local function reviewed(d)
+	local function part(x) return x and lead and person(x.by) == person(lead) and x.s or "" end
+	return part(d.ok), part(d.no)
+end
+
+-- Reasons to look twice at a day before approving it. They are hints: honest work can trigger them too.
+local function oddities(s, x)
+	local c, out = count(s), {}
+	local hands, ai = c.h / 12, c.a / 12
+	if hands + ai > 16 then table.insert(out, string.format("active %.1f h in one day", hands + ai)) end
+	if ai >= 6 and hands < ai / 10 then table.insert(out, string.format("AI ran %.1f h with almost nobody there", ai)) end
+	if x then
+		if x.old and hands > 0 then table.insert(out, "an older logger version counted plain clicks as work") end
+		if not x.old and hands >= 3 and x.byHand < hands * 4 then table.insert(out, string.format("%.1f h hands-on but only %d changes by hand", hands, x.byHand)) end
+		if x.churn >= 3 then table.insert(out, string.format("the same kinds of things added and removed again and again, for %d h", x.churn)) end
+	end
+	return out
 end
 
 -- Totals for one person over all their accounts. from/to are "YYYY-MM-DD" or nil.
 local function totals(accounts, rates, from, to)
-	local t = { hands = 0, ai = 0, alone = 0, together = 0, claimed = 0, edits = 0, points = 0, pending = 0, live = 0, days = {}, devices = {}, work = {}, scripts = {} }
+	local t = { hands = 0, ai = 0, alone = 0, together = 0, claimed = 0, edits = 0, points = 0, pending = 0, live = 0, days = {}, devices = {}, work = {}, scripts = {}, weeks = {}, over = 0 }
 	local function inside(d) return (not from or d >= from) and (not to or d <= to) end
-	local byDay, pend = {}, {}
+	local byDay, pend, logged, extra = {}, {}, {}, {}
 	for _, uid in accounts do
 		local rec = records[uid] or {}
 		for id, dev in rec.devices or {} do
-			local ok = not dev.imp or approvedBy(dev, uid) ~= nil
-			local row = { uid = uid, id = id, dev = dev, hands = 0, ai = 0, alone = 0, together = 0, ok = ok }
+			local ok = not dev.imp or approvedBy(dev) ~= nil
+			local row = { uid = uid, id = id, dev = dev, odd = {}, hands = 0, ai = 0, alone = 0, together = 0, ok = ok }
 			if not dev.imp then t.live += 1 end
 			for day, d in dev.days or {} do
 				if inside(day) then
@@ -151,8 +178,24 @@ local function totals(accounts, rates, from, to)
 					row.ai += c.a / 12
 					row.alone += c.s / 12
 					row.together += c.t / 12
-					local into = ok and byDay or pend
-					into[day] = merge(into[day], d.s)
+					if not dev.imp then
+						local yes, no = reviewed(d)
+						local x = extra[day] or { byHand = 0, churn = 0, edits = 0, parts = {}, yes = "", no = "" }
+						extra[day] = x
+						byDay[day] = merge(byDay[day], yes)
+						logged[day] = merge(logged[day], d.s)
+						x.yes, x.no = merge(x.yes, yes), merge(x.no, no)
+						x.old = x.old or not d.v
+						for _, n in d.m or {} do x.byHand += n end
+						for _, n in d.c or {} do x.churn += n end
+						for _, n in d.e or {} do x.edits += n end
+						table.insert(x.parts, { uid = uid, id = id, day = day, s = noOpen(d.s) })
+					elseif ok then
+						byDay[day] = merge(byDay[day], d.s)
+					else
+						if not dev.no then pend[day] = merge(pend[day], d.s) end
+						for _, why in oddities(d.s) do table.insert(row.odd, day .. ": " .. why) end
+					end
 					for _, n in d.e or {} do t.edits += n end
 					for _, n in d.f or {} do
 						t.scripts[day] = t.scripts[day] or {}
@@ -164,8 +207,8 @@ local function totals(accounts, rates, from, to)
 		end
 		for _, w in rec.work or {} do
 			if inside(w.date) then
-				local ok = approvedBy(w, uid) ~= nil
-				if ok then t.claimed += w.hours else t.pending += w.hours * rates.hands end
+				local ok = approvedBy(w) ~= nil
+				if ok then t.claimed += w.hours elseif not w.no then t.pending += w.hours * rates.hands end
 				table.insert(t.work, { uid = uid, w = w, ok = ok })
 			end
 		end
@@ -180,9 +223,27 @@ local function totals(accounts, rates, from, to)
 		t.ai += c.a / 12
 		t.alone += c.s / 12
 		t.together += c.t / 12
+		t.over += math.max(0, c.a / 12 - rates.aiDay)
 		t.points += value(c, rates)
-		t.days[day] = { hands = c.h / 12, ai = c.a / 12, saved = (c.s + c.t) / 12 }
+		if c.h + c.a + c.s + c.t > 0 then t.days[day] = { hands = c.h / 12, ai = c.a / 12, saved = (c.s + c.t) / 12 } end
 	end
+	for day, s in logged do
+		local k, x = weekOf(day), extra[day]
+		local w = t.weeks[k] or { key = k, hands = 0, ai = 0, edits = 0, pending = 0, declined = 0, approved = 0, parts = {}, odd = {} }
+		t.weeks[k] = w
+		local c = count(s)
+		w.hands += c.h / 12
+		w.ai += c.a / 12
+		w.edits += x.edits
+		local yes, seen, all = value(count(x.yes), rates), value(count(merge(x.yes, x.no)), rates), value(c, rates)
+		w.approved += yes
+		w.declined += seen - yes
+		w.pending += math.max(0, all - seen)
+		if all > seen then pend[day] = merge(pend[day], s) end
+		for _, part in x.parts do table.insert(w.parts, part) end
+		for _, why in oddities(s, x) do table.insert(w.odd, day .. ": " .. why) end
+	end
+	for _, w in t.weeks do table.sort(w.odd) end
 	for day, s in pend do -- only what approval would add on top of time that already counts
 		t.pending += value(count(merge(byDay[day], s)), rates) - value(count(byDay[day]), rates)
 	end
@@ -265,14 +326,15 @@ local aiOpen, lastAI = false, 0
 
 local function active() return running and started and consent and settings.enabled and not paused end
 
-local function bucket()
-	local day = utcDay(os.time())
-	mine[day] = mine[day] or { slots = expand(""), edits = 0, scripts = {} }
+local function bucket(at)
+	local day = utcDay(at or os.time())
+	mine[day] = mine[day] or { slots = expand(""), edits = 0, byHand = 0, churn = 0, scripts = {} }
 	return mine[day]
 end
-local function mark(ch)
+local function mark(ch, at)
 	if not active() then return end
-	local b, i = bucket(), utcSlot(os.time())
+	at = at or os.time()
+	local b, i = bucket(at), utcSlot(at)
 	if RANK[ch] > RANK[b.slots[i]] then b.slots[i] = ch end
 end
 local function edit(name)
@@ -282,24 +344,113 @@ local function edit(name)
 	if name then b.scripts[name] = true end
 end
 
+-- Clicking around isn't work by itself. A block counts as hands-on only if you also changed something in it, or within the
+-- two blocks (10 minutes) before or after it.
+local touched, changed = {}, {}
+local function settle()
+	local now = os.time() // 300
+	for i = now - 2, now do
+		if touched[i] then
+			for j = i - 2, i + 2 do
+				if changed[j] then mark("h", i * 300) break end
+			end
+		end
+	end
+end
+local function touch()
+	if not active() then return end
+	touched[os.time() // 300] = true
+	settle()
+end
+local function change(name)
+	if not active() then return end
+	local now = os.time() // 300
+	touched[now], changed[now] = true, true
+	bucket().byHand += 1
+	edit(name)
+	settle()
+end
+
+-- Counts what gets added and removed, by kind of object, hour by hour. An hour where nearly all of it cancels out is churn.
+local hour, kinds = nil, {}
+local function churnCheck(over)
+	if not kinds.net or kinds.churned or kinds.total < 40 then return end
+	-- Wait until the hour is nearly over, so one rebuild early on doesn't count.
+	if not over and (os.time() // 3600 == hour and os.time() % 3600 < 3000) then return end
+	local same = 0
+	for _, k in kinds.net do same += 2 * math.min(k[1], k[2]) end
+	if same >= kinds.total * 0.8 then
+		kinds.churned = true
+		bucket(math.min(os.time(), hour * 3600 + 3599)).churn += 1
+	end
+end
+local function tally(inst, n)
+	if not active() then return end
+	local h = os.time() // 3600
+	if h ~= hour then
+		churnCheck(true)
+		hour, kinds = h, { total = 0, net = {} }
+	end
+	if kinds.churned then return end
+	local ok, class = pcall(function() return inst.ClassName end)
+	if not ok then return end
+	local k = kinds.net[class] or { 0, 0 }
+	kinds.net[class] = k
+	k[n] += 1
+	kinds.total += 1
+end
+
 -- Studio names edits by its Assistant, and by AI tools working through it, "Assistant N".
 local function byPerson() return not aiOpen and os.clock() - lastAI > 1.5 end
 local function on(sig, fn) table.insert(conns, sig:Connect(fn)) end
 
 local function listen()
+	-- Teammates' live changes arrive here too, so adding and removing only counts during my own recordings (or my AI's).
+	local recording, recorded = false, 0
+	local function ours() return recording or os.clock() - recorded < 1 end
 	on(CHS.OnRecordingStarted, function(name)
+		recording = true
 		if string.find(name, "^Assistant") then
 			aiOpen, lastAI = true, os.clock()
 			mark("a")
 		end
 	end)
 	on(CHS.OnRecordingFinished, function(name, _, _, op)
+		recording, recorded = false, os.clock()
 		local ai = string.find(name, "^Assistant") ~= nil
 		if ai then aiOpen, lastAI = false, os.clock() end
-		if ai or op == Enum.FinishRecordingOperation.Commit then mark(ai and "a" or "h") end
-		if op == Enum.FinishRecordingOperation.Commit then edit() end
+		if ai then mark("a") end
+		if op == Enum.FinishRecordingOperation.Commit then (ai and edit or change)() end
 	end)
-	local function human() if byPerson() then mark("h") end end
+	local function human() if byPerson() then touch() end end
+	local fresh = setmetatable({}, { __mode = "k" }) -- just added: Studio selects what you insert or paste
+	for _, name in { "Workspace", "Lighting", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "SoundService" } do
+		local place = game:GetService(name)
+		on(place.DescendantAdded, function(d)
+			if ours() then tally(d, 1) elseif byPerson() then fresh[d] = os.clock() end
+		end)
+		on(place.DescendantRemoving, function(d) if ours() then tally(d, 2) end end)
+	end
+	-- Edits in the Properties window, on what you have selected.
+	local watch, lastSeen = {}, 0
+	on(Selection.SelectionChanged, function()
+		for _, c in watch do c:Disconnect() end
+		watch = {}
+		for i, inst in Selection:Get() do
+			if i > 20 or not running then break end
+			if fresh[inst] and os.clock() - fresh[inst] < 2 and byPerson() then
+				fresh[inst] = nil
+				change()
+			end
+			if inst:IsA("Camera") or inst == workspace then continue end -- these change by themselves
+			table.insert(watch, inst.Changed:Connect(function()
+				if byPerson() and os.clock() - lastSeen > 2 then
+					lastSeen = os.clock()
+					change()
+				end
+			end))
+		end
+	end)
 	on(UIS.InputBegan, human)
 	on(Selection.SelectionChanged, human)
 	on(Studio:GetPropertyChangedSignal("ActiveScript"), human)
@@ -314,10 +465,11 @@ local function listen()
 		for _, c in changes do
 			local _, added = string.gsub(c.text, "\n", "")
 			if line >= c.range.start.line - 1 and line <= c.range["end"].line + added + 1 then
-				mark("h")
 				if os.clock() - (lastEdit[src] or -60) > 30 then
 					lastEdit[src] = os.clock()
-					edit(src.Name)
+					change(src.Name)
+				else
+					touch()
 				end
 				break
 			end
@@ -341,10 +493,13 @@ local function save()
 			end
 			dev.last = now
 			for day, b in mine do
-				local d = dev.days[day] or { s = "" }
+				local d = dev.days[day] or { s = "", v = VERSION }
 				d.s = merge(d.s, pack(b.slots))
 				d.e = d.e or {}
 				d.e[session] = math.max(d.e[session] or 0, b.edits)
+				d.m, d.c = d.m or {}, d.c or {}
+				d.m[session] = math.max(d.m[session] or 0, b.byHand)
+				d.c[session] = math.max(d.c[session] or 0, b.churn)
 				d.f = d.f or {}
 				for n in b.scripts do
 					if #d.f < 40 and not table.find(d.f, n) then table.insert(d.f, n) end
@@ -368,16 +523,44 @@ local function setSettings(fn)
 	if s then settings = s end
 end
 
-local function approve(uid, field, id)
-	if person(uid) == person(me) and not isLead() then return end
+local function approve(uid, field, id, no)
+	if not isLead() then return end
 	update("User_" .. uid, uid, function(rec)
 		local item = field == "device" and rec.devices and rec.devices[id]
 		for _, w in field == "work" and rec.work or {} do if w.id == id then item = w end end
 		if not item then return nil end
-		item.ok = item.ok or {}
-		item.ok[tostring(me)] = os.time()
+		item.ok = not no and { [tostring(me)] = os.time() } or nil
+		item.no = no and { by = me, at = os.time() } or nil
 		return rec
 	end)
+end
+
+-- Approves or declines logged days exactly as they were shown. Anything logged later needs a new look.
+local function reviewDays(parts, no)
+	if not isLead() then return end
+	local byUser = {}
+	for _, part in parts do
+		byUser[part.uid] = byUser[part.uid] or {}
+		table.insert(byUser[part.uid], part)
+	end
+	for uid, list in byUser do
+		update("User_" .. uid, uid, function(rec)
+			for _, part in list do
+				local dev = rec.devices and rec.devices[part.id]
+				local d = dev and dev.days[part.day]
+				if d then
+					local yes = reviewed(d)
+					if no then
+						d.no = { s = part.s, by = me, at = os.time() }
+					else
+						d.ok = { s = merge(yes, part.s), by = me, at = os.time() }
+						d.no = nil
+					end
+				end
+			end
+			return rec
+		end)
+	end
 end
 
 local function addWork(title, hours, day)
@@ -402,7 +585,7 @@ local function putPast(uid, id, label, days)
 			local now = merge(was, s)
 			if now ~= was then
 				dev.days[day] = { s = now }
-				dev.ok = nil -- new time needs a new approval
+				dev.ok, dev.no = nil, nil -- new time needs a new approval
 			end
 		end
 		rec.devices[id] = dev
@@ -588,9 +771,13 @@ local function comma(n)
 end
 local function hrs(n) return string.format("%.1f h", n) end
 local function nameOf(uid) return names[uid] or tostring(uid) end
+local function dayName(day)
+	local y, m, d = string.match(day, "(%d+)-(%d+)-(%d+)")
+	return os.date("!%d %b", DateTime.fromUniversalTime(tonumber(y), tonumber(m), tonumber(d), 12).UnixTimestamp)
+end
 local function noteOf(item, owner)
-	local by = approvedBy(item, owner)
-	if not by then return "  (needs approval)" end
+	local by = approvedBy(item)
+	if not by then return item.no and ("  (declined by " .. nameOf(item.no.by) .. ")") or "  (needs approval)" end
 	if person(by) == person(owner) then return "  (self-approved by project lead " .. nameOf(by) .. ")" end
 	return "  (approved by " .. nameOf(by) .. ")"
 end
@@ -613,7 +800,7 @@ local function reload()
 	draw()
 end
 
-local RECORDS = "Saved for everyone on this project to see: 5-minute blocks (hands-on, AI, or just open), number of edits, and names of scripts you edit. Never what's in them. Only in this game."
+local RECORDS = "Saved for everyone on this project to see: 5-minute blocks (hands-on, AI, or just open), how much you change, add and remove, and names of scripts you edit. Never what's in them. Only in this game. It counts once the project lead approves it."
 
 local function drawPeople()
 	local from, to = range()
@@ -670,7 +857,7 @@ local function drawPeople()
 			for _, uid in r.accounts do if uid ~= r.p then table.insert(also, nameOf(uid)) end end
 			label(f, "Also works as: " .. table.concat(also, ", "), 13, C.dim)
 		end
-		label(f, "Hands-on " .. hrs(t.hands) .. "  |  AI " .. hrs(t.ai) .. "  |  Approved extra work " .. hrs(t.claimed) .. "  |  " .. comma(t.edits) .. " edits", 13, C.dim)
+		label(f, "Hands-on " .. hrs(t.hands) .. "  |  AI " .. hrs(t.ai) .. (t.over > 0.05 and (" (" .. hrs(t.over) .. " over the daily limit)") or "") .. "  |  Approved extra work " .. hrs(t.claimed) .. "  |  " .. comma(t.edits) .. " edits", 13, C.dim)
 		if t.alone + t.together > 0 then
 			label(f, "Only known from saved versions: " .. hrs(t.alone) .. " alone  |  " .. hrs(t.together) .. " with others in Studio", 13, C.dim)
 		end
@@ -679,20 +866,41 @@ local function drawPeople()
 		if t.live == 0 then
 			label(f, "No logger running yet, so only past work shows here.", 13, C.warn)
 		end
-		local function item(text, ok, uid, field, id)
+		local function review(text, color, yes, no)
 			local line = rowOf(f)
-			local l = label(line, text, 13, ok and C.text or C.warn)
-			if not ok and (person(uid) ~= person(me) or isLead()) then
-				l.Size = UDim2.new(1, -100, 0, 0)
-				button(line, "Approve", 84, function() approve(uid, field, id) reload() end)
+			local l = label(line, text, 13, color)
+			if isLead() and yes then
+				l.Size = UDim2.new(1, no and -184 or -100, 0, 0)
+				button(line, "Approve", 80, function() yes() reload() end)
+				if no then button(line, "Decline", 80, function() no() reload() end) end
 			end
+		end
+		local function item(text, it, ok, uid, field, id)
+			review(text, (ok or it.no) and C.text or C.warn, not ok and function() approve(uid, field, id) end or nil, not ok and not it.no and function() approve(uid, field, id, true) end or nil)
+		end
+		local function odd(reasons)
+			for i = 1, math.min(4, #reasons) do label(f, "   CHECK  " .. reasons[i], 12, C.warn) end
+			if #reasons > 4 then label(f, "   CHECK  and " .. #reasons - 4 .. " more", 12, C.warn) end
 		end
 		for _, d in t.devices do
 			local who = #r.accounts > 1 and (nameOf(d.uid) .. ", ") or ""
-			item(who .. d.dev.label .. ": " .. (d.alone + d.together > 0 and (hrs(d.alone) .. " alone, " .. hrs(d.together) .. " with others") or (hrs(d.hands) .. " hands-on, " .. hrs(d.ai) .. " AI")) .. ", last " .. (d.dev.imp and "import " or "used ") .. os.date("%d %b %H:%M", d.dev.last or 0) .. (d.dev.imp and noteOf(d.dev, d.uid) or ""), d.ok, d.uid, "device", d.id)
+			item(who .. d.dev.label .. ": " .. (d.alone + d.together > 0 and (hrs(d.alone) .. " alone, " .. hrs(d.together) .. " with others") or (hrs(d.hands) .. " hands-on, " .. hrs(d.ai) .. " AI")) .. ", last " .. (d.dev.imp and "import " or "used ") .. os.date("%d %b %H:%M", d.dev.last or 0) .. (d.dev.imp and noteOf(d.dev, d.uid) or ""), d.dev, d.ok, d.uid, "device", d.id)
+			if not d.dev.no then odd(d.odd) end
 		end
 		for _, w in t.work do
-			item(w.w.date .. "  " .. w.w.title .. "  (" .. hrs(w.w.hours) .. ")" .. noteOf(w.w, w.uid), w.ok, w.uid, "work", w.w.id)
+			item(w.w.date .. "  " .. w.w.title .. "  (" .. hrs(w.w.hours) .. ")" .. noteOf(w.w, w.uid), w.w, w.ok, w.uid, "work", w.w.id)
+		end
+		local weeks = {}
+		for _, w in t.weeks do if w.hands + w.ai > 0 then table.insert(weeks, w) end end
+		table.sort(weeks, function(a, b) return a.key > b.key end)
+		for i, w in weeks do
+			local open = w.pending > 0.05
+			if open or i <= 4 then
+				local state = open and "needs approval: " .. comma(w.pending) .. " points" or w.declined > 0.05 and comma(w.declined) .. " points declined" or (r.p == person(lead) and "self-approved by the project lead" or "approved by the project lead")
+				review("Week of " .. dayName(w.key) .. ": " .. hrs(w.hands) .. " hands-on, " .. hrs(w.ai) .. " AI, " .. comma(w.edits) .. " changes  (" .. state .. ")", open and C.warn or C.text,
+					(open or w.declined > 0.05) and function() reviewDays(w.parts) end or nil, open and function() reviewDays(w.parts, true) end or nil)
+				odd(w.odd)
+			end
 		end
 		local keys = {}
 		for day in t.days do table.insert(keys, day) end
@@ -761,9 +969,11 @@ local function drawLead(rows)
 	label(rr, "saved alone", 13, C.dim).Size = UDim2.fromOffset(80, 0)
 	local r4 = box(rr, "Saved with others", 70, tostring(rates.together))
 	label(rr, "saved with others", 13, C.dim).Size = UDim2.fromOffset(110, 0)
+	local r5 = box(rr, "AI limit", 70, tostring(rates.aiDay))
+	label(rr, "AI hours a day that earn points, at most", 13, C.dim).Size = UDim2.fromOffset(270, 0)
 	button(rr, "Save values", 100, function()
 		local v = {}
-		for k, b in { hands = r1, ai = r2, alone = r3, together = r4 } do
+		for k, b in { hands = r1, ai = r2, alone = r3, together = r4, aiDay = r5 } do
 			v[k] = tonumber(b.Text)
 			if not v[k] or v[k] < 0 or v[k] > 1e6 then return end
 		end
@@ -851,7 +1061,7 @@ function draw()
 
 	local add = card(page)
 	label(add, "Add work done outside Studio", 15, C.text, true)
-	label(add, "Modelling, icons, videos, ads, testing. It counts once another teammate, or the project lead, approves it.", 12, C.dim)
+	label(add, "Modelling, icons, videos, ads, testing. It counts once the project lead approves it.", 12, C.dim)
 	local ar = rowOf(add)
 	local what = box(ar, "What you did", 220)
 	local hours = box(ar, "Hours", 60)
@@ -898,10 +1108,17 @@ function begin()
 			if active() then
 				mark("p")
 				local play = plugin:GetSetting("PlayInput")
-				-- Playtest input counts as a person's unless AI has been driving Studio in the last 5 minutes.
+				-- Playtest input counts as a person's if they changed something in the last 30 minutes, and AI hasn't been
+				-- driving Studio in the last 5.
 				if type(play) == "number" and os.time() - play < 60 then
-					mark(os.clock() - lastAI > 300 and "h" or "a")
+					if os.clock() - lastAI <= 300 then
+						mark("a")
+					else
+						local now = os.time() // 300
+						for i = now - 6, now do if changed[i] then mark("h") break end end
+					end
 				end
+				churnCheck()
 				for _, p in Players:GetPlayers() do
 					if p.UserId ~= me and p.UserId > 0 then joinTeam(p.UserId) end
 				end

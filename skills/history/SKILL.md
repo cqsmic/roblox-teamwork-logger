@@ -13,7 +13,7 @@ It only sees work done with Claude Code on this computer, under this computer lo
    `python "${CLAUDE_PLUGIN_ROOT}/scripts/worklog_history.py" --project "<part of the folder name>" --name "<PC name>"`
 3. Report the days and hours it found, and the path of the text file it wrote.
 4. Tell the user to open the Teamwork Logger window in Studio, signed in to the Roblox account they want the hours under, paste the
-   text into **Paste history here**, and press **Import**. It then needs approval.
+   text into **Paste history here**, and press **Import**. It then needs the project lead's approval.
 
 Don't open the session logs yourself or quote from them: they can contain private text and keys. The script reads only
 message times and types. Don't change the text file: the hours have to match what the script found. Hours it can't see

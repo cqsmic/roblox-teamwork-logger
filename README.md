@@ -47,14 +47,27 @@ Used two Roblox accounts? The project lead can link them so they count as one pe
 | 5-minute block | Points per hour |
 |---|---|
 | Hands-on | 10 |
-| AI working on its own | 3 |
+| AI working on its own, up to 8 hours a day | 3 |
 | Only a saved version, alone in the session | 3 |
 | Only a saved version, with others in the session | 0 |
 | Studio just open | 0 |
 
-These are starting values. Agree on your own as a team, and the project lead sets them in the window. Points measure time,
-not quality or how much the work earned. Added and imported work needs approval from someone else; the project lead can
-approve their own, and the window shows that they did.
+These are starting values. Agree on your own as a team, and the project lead sets them in the window, the AI limit too.
+Points measure time, not quality or how much the work earned.
+
+## Keeping it fair
+
+- **Nothing counts until the project lead approves it.** Logged time is approved week by week, added and imported work item
+  by item. Time logged after an approval waits for a new one. The lead can also decline. The lead approves their own work
+  too, and everyone sees that they did.
+- **Clicking isn't work by itself.** A block is hands-on only if you changed something in the game within about 10 minutes
+  of it. Playtesting counts for 30 minutes after your last change; add longer testing as work done outside Studio.
+- **AI left running** earns points for 8 hours a day at most.
+- **Days worth a second look are marked CHECK**, for everyone and with the reason: hours of AI with nobody there, the same
+  kinds of things added and removed over and over, many hours with hardly any changes, or more than 16 hours in a day.
+
+A CHECK is a question, not proof: honest work can trigger one. No logger can tell whether a change was useful, so look at
+what was made before you approve a week.
 
 ## Privacy and security
 
@@ -62,7 +75,8 @@ approve their own, and the window shows that they did.
 - The Studio plugin makes no web requests. The versions step asks Roblox for the version history through Studio's built-in MCP
   server, with the access you gave Studio. It only reads.
 - The log is saved in the game's own DataStore, readable by anyone who can edit the game.
-- Records time blocks, number of edits, and names of scripts edited (kept 60 days). It doesn't record code, messages, IP
+- Records time blocks, number of edits, whether things were added and removed over and over, and names of scripts edited (kept
+  60 days). It doesn't record code, messages, IP
   addresses or hardware details.
 - Teammates in the same Studio session are added to the list by username so missing work shows up.
 - The project lead can import the version history for everyone, including people who haven't pressed Start logging. Roblox already

@@ -5,7 +5,7 @@ description: Install or update the Roblox Teamwork Logger plugin in Roblox Studi
 
 # Set up the Teamwork Logger in Roblox Studio
 
-1. Say what it records before installing: 5-minute blocks (hands-on, AI, or just open), number of edits, and names of
+1. Say what it records before installing: 5-minute blocks (hands-on, AI, or just open), number of edits, repeated adding and removing, and names of
    scripts edited, only in games where the project lead turned it on and only after the user presses Start logging.
 2. Run `python "${CLAUDE_PLUGIN_ROOT}/scripts/install.py"` and show where it was copied.
 3. Tell the user to restart Studio themselves. Never close Studio for them: a teammate or unsaved work may be in it.
