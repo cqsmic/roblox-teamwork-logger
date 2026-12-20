@@ -14,7 +14,7 @@ local STORE = "WorkLog_v1"
 local SLOTS = 288 -- 5-minute blocks in a day, UTC
 -- p = Studio open, t = a version was saved with others in the session, s = saved alone, a = AI working, h = hands-on
 local RANK = { ["."] = 0, p = 1, t = 2, s = 3, a = 4, h = 5 }
-local APP = "1.4.0"
+local APP = "1.4.1"
 local VERSION = 3 -- of the rules for what counts as hands-on
 local SAVE_EVERY = 120
 local REFRESH_EVERY = 60 -- while the window is open
@@ -134,6 +134,10 @@ local function clean(d, s)
 	return (pack(expand((string.gsub(s or "", "h", "p")))))
 end
 
+-- Imported Claude Code history is AI work, also the time spent writing to it. Copies of the history script from before 1.4.1
+-- marked that time as hands-on.
+local function past(s) return (pack(expand((string.gsub(s or "", "h", "a"))))) end
+
 -- The approved and the declined part of one logged day. Time logged after the approval is not in it.
 local function reviewed(d)
 	local function part(x) return x and lead and person(x.by) == person(lead) and clean(d, x.s) or "" end
@@ -145,7 +149,7 @@ local function oddities(s, x)
 	local c, out = count(s), {}
 	local hands, ai = c.h / 12, c.a / 12
 	if hands + ai > 16 then table.insert(out, string.format("active %.1f h in one day", hands + ai)) end
-	if ai >= 6 and hands < ai / 10 then table.insert(out, string.format("AI ran %.1f h with almost nobody there", ai)) end
+	if x and ai >= 6 and hands < ai / 10 then table.insert(out, string.format("AI ran %.1f h with almost no changes by hand", ai)) end
 	if x then
 		if x.old then table.insert(out, "an older logger version counted clicks as hands-on, so that time is left out") end
 		local row, longest = 0, 0
@@ -173,7 +177,7 @@ local function totals(accounts, rates, from, to)
 			if not dev.imp then t.live += 1 end
 			for day, d in dev.days or {} do
 				if inside(day) then
-					local c = count(d.s)
+					local c = count(dev.imp and past(d.s) or clean(d, d.s))
 					row.hands += c.h / 12
 					row.ai += c.a / 12
 					row.alone += c.s / 12
@@ -192,10 +196,10 @@ local function totals(accounts, rates, from, to)
 						for _, n in d.e or {} do x.edits += n end
 						table.insert(x.parts, { uid = uid, id = id, day = day, s = noOpen(s) })
 					elseif ok then
-						byDay[day] = merge(byDay[day], d.s)
+						byDay[day] = merge(byDay[day], past(d.s))
 					else
-						if not dev.no then pend[day] = merge(pend[day], d.s) end
-						for _, why in oddities(d.s) do table.insert(row.odd, day .. ": " .. why) end
+						if not dev.no then pend[day] = merge(pend[day], past(d.s)) end
+						for _, why in oddities(past(d.s)) do table.insert(row.odd, day .. ": " .. why) end
 					end
 					for _, n in d.e or {} do t.edits += n end
 					for _, n in d.f or {} do
@@ -592,7 +596,8 @@ local function putPast(uid, id, label, days)
 		dev.label = label
 		dev.last = os.time()
 		for day, s in days do
-			local was = dev.days[day] and dev.days[day].s or ""
+			s = past(s)
+			local was = dev.days[day] and past(dev.days[day].s) or ""
 			local now = merge(was, s)
 			if now ~= was then
 				dev.days[day] = { s = now }

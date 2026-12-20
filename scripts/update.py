@@ -24,16 +24,19 @@ def claude(*args):
         return None
     return r.stdout if r.returncode == 0 else None
 
+def stamp():
+    return Path(os.environ.get("CLAUDE_PLUGIN_DATA") or Path.home() / ".claude" / "plugins" / "data" / NAME) / "checked"
+
 def due():
-    stamp = Path(os.environ.get("CLAUDE_PLUGIN_DATA") or Path.home() / ".claude" / "plugins" / "data" / NAME) / "checked"
     try:
-        if time.time() - stamp.stat().st_mtime < EVERY:
-            return False
+        return time.time() - stamp().stat().st_mtime >= EVERY
     except OSError:
-        pass
-    stamp.parent.mkdir(parents=True, exist_ok=True)
-    stamp.write_text("")
-    return True
+        return True
+
+def done():
+    """Only called after a finished check, so one that was cut off or had no internet is tried again at the next start."""
+    stamp().parent.mkdir(parents=True, exist_ok=True)
+    stamp().write_text("")
 
 def installed():
     """Where Claude Code keeps the version of this plugin it will load next."""
@@ -62,6 +65,7 @@ def main():
             found = root and root / "studio" / install.FILE
         else:
             found = newest_listed()
+        done()
         if found and found.is_file() and install.version(found) > install.version(best):
             best = found
     new = install.version(best)

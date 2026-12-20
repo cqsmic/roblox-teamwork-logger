@@ -5,13 +5,12 @@
 
 Session logs can contain private text and keys, so this reads only the time and type of each message, and
 the names of the tools Claude used, not what it did with them. The result holds
-dates, the letters h, a and ".", numbers, a random PC id and the name you type. It is checked before it is written.
+dates, the letter a and ".", numbers, a random PC id and the name you type. It is checked before it is written.
 No web requests.
 
 Blocks are 5 minutes, in UTC:
-  h = hands-on: a person sent a message in that block or the next one, and Claude then changed a file, the game or a model.
-      Messages that led to no change don't count.
-  a = AI working
+  a = AI work: Claude was working, or a person was writing a message that led it to change a file, the game or a model
+Nothing here counts as hands-on: that is only for changes a person makes in Studio by hand.
 """
 import argparse, collections, datetime as dt, itertools, json, os, re, secrets, sys
 from pathlib import Path
@@ -42,11 +41,8 @@ if not chosen:
 
 days = collections.defaultdict(lambda: ["."] * SLOTS)
 
-def mark(t, ch):
-    day = days[t.strftime("%Y-%m-%d")]
-    i = (t.hour * 60 + t.minute) // 5
-    if ch == "h" or day[i] == ".":
-        day[i] = ch
+def mark(t):
+    days[t.strftime("%Y-%m-%d")][(t.hour * 60 + t.minute) // 5] = "a"
 
 # Tools that change something. Shell commands are left out: their name doesn't say whether they changed anything.
 CHANGES = re.compile(r"^(Write|Edit|MultiEdit|NotebookEdit)$|multi_edit|execute_luau|insert_asset|generate_|upload|store_image|execute_blender")
@@ -76,7 +72,7 @@ for folder in chosen:
                     continue
                 events = sessions[d.get("sessionId") or f.stem]
                 if d["type"] == "assistant":
-                    mark(t, "a")
+                    mark(t)
                     if changed(d):
                         events.append((t, "change"))
                 elif "subagents" not in f.parts and by_person(d):
@@ -88,8 +84,8 @@ for events in sessions.values():
         if what == "message":
             asked = t
         elif asked:
-            mark(asked, "h")
-            mark(asked - dt.timedelta(minutes=5), "h")
+            mark(asked)
+            mark(asked - dt.timedelta(minutes=5))
             asked = None
 
 if not days:
@@ -104,11 +100,11 @@ def rle(slots):
     return "".join(k + (str(n) if n > 1 else "") for k, n in ((k, len(list(g))) for k, g in itertools.groupby("".join(slots).rstrip("."))))
 
 text = f"worklog1 pc={pc} name={name}; " + "; ".join(f"{d} {rle(days[d])}" for d in sorted(days))
-if not re.fullmatch(r"worklog1 pc=[0-9a-f]+ name=[A-Za-z0-9 _-]+(; \d{4}-\d\d-\d\d [.ah0-9]+)+", text):
+if not re.fullmatch(r"worklog1 pc=[0-9a-f]+ name=[A-Za-z0-9 _-]+(; \d{4}-\d\d-\d\d [.a0-9]+)+", text):
     sys.exit("Stopped: the result contained something other than dates and blocks. Nothing was written.")
 OUT.write_text(text)
 
 tot = collections.Counter(c for s in days.values() for c in s)
 print("Folders read: " + ", ".join(p.name for p in chosen))
-print(f"{len(days)} days, {min(days)} to {max(days)}: hands-on {tot['h'] / 12:.1f} h, AI {tot['a'] / 12:.1f} h")
+print(f"{len(days)} days, {min(days)} to {max(days)}: AI work {tot['a'] / 12:.1f} h")
 print(f"Saved: {OUT}\nPaste it into the Teamwork Logger window in Studio (Paste history here, then Import).")

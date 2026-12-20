@@ -51,8 +51,8 @@ PC. The project lead pastes the result into the Teamwork Logger window, and each
 It shows when people worked, not what they changed. When several people were in the session, Roblox doesn't record who made the
 change, so that time is listed separately and worth 0 points until your team agrees on a value.
 
-**2. Claude Code sessions, per PC.** This adds the split between hands-on and AI work. A message you sent to Claude counts as
-hands-on only if it led to a change. Run `/roblox-teamwork-logger:history` on **each**
+**2. Claude Code sessions, per PC.** This adds the hours Claude worked for you. They all count as AI work, also
+the time you spent writing to Claude, if it led to a change. Run `/roblox-teamwork-logger:history` on **each**
 PC you used, then paste the text into the Teamwork Logger window. Time on two PCs at once counts once.
 
 Do both steps for everyone before you compare shares. Someone with only saved versions will look like they did less.
@@ -68,7 +68,7 @@ Used two Roblox accounts? The project lead can link them so they count as one pe
 | 5-minute block | Points per hour |
 |---|---|
 | Hands-on | 10 |
-| AI working on its own, up to 8 hours a day | 3 |
+| AI work, with or without you directing it, up to 8 hours a day | 3 |
 | Only a saved version, alone in the session | 3 |
 | Only a saved version, with others in the session | 0 |
 | Studio just open | 0 |
@@ -85,8 +85,8 @@ Points measure time, not quality or how much the work earned.
   game during it. Clicks, key presses, selecting things and playtesting never count, so an autoclicker earns nothing.
   Switching the same setting back and forth doesn't count either. Real testing sessions can be added as extra work.
 - **Time from older versions of the logger**, which counted clicks, is left out of hands-on.
-- **AI left running** earns points for 8 hours a day at most.
-- **Days worth a second look are marked CHECK**, for everyone and with the reason: hours of AI with nobody there, the same
+- **AI work** earns points for 8 hours a day at most.
+- **Days worth a second look are marked CHECK**, for everyone and with the reason: hours of AI with almost no changes by hand, the same
   kinds of things added and removed over and over, many hours with few changes, 4 hours without a 5-minute break, or more
   than 16 hours in a day.
 
