@@ -31,5 +31,10 @@ for f in sorted(root.rglob("*")):
         for what, pat in {**PATTERNS, **words}.items():
             if re.search(pat, line):
                 print(f"{rel}:{n}: {what}"); found += 1
+# Automatic updates compare these two, so they have to match.
+manifest = re.search(r'"version": "([\d.]+)"', (root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+studio = re.search(r'local APP = "([\d.]+)"', (root / "studio" / "RobloxTeamworkLogger.lua").read_text(encoding="utf-8"))
+if not manifest or not studio or manifest[1] != studio[1]:
+    print("The version in plugin.json and APP in RobloxTeamworkLogger.lua are different"); found += 1
 print(f"{checked} files checked, {found} problem(s) found")
 sys.exit(1 if found else 0)

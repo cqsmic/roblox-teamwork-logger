@@ -20,6 +20,26 @@ presses **Turn on for this game** once. Everyone then presses **Start logging** 
 what teammates saved or approved within about a minute. The game needs
 File > Experience Settings > Security > **Enable Studio Access to API Services**.
 
+## Updates
+
+When you install the plugin it asks whether to **update automatically** (on unless you turn it off; change it any time in the
+plugin's settings in Claude Code). It checks about once a day, when Claude Code starts.
+
+- **On:** the newest version is installed into Roblox Studio for you and loads the next time you restart Studio.
+- **Off:** you are told when there is a new version, and `/roblox-teamwork-logger:setup` installs it.
+
+The Teamwork Logger window also says so when someone on your team has a newer version, and marks devices that still run an
+old one. Nothing is put into Studio until you have run the setup step once. Installed it before 1.4.0? Update once by hand:
+
+```
+/plugin marketplace update roblox-teamwork-logger
+/plugin update roblox-teamwork-logger@roblox-teamwork-logger
+/roblox-teamwork-logger:setup
+```
+
+Automatic updates mean new code from this repo runs in your Studio without you reading it first. Turn them off if you want to
+check each version yourself.
+
 ## Past work
 
 Live logging starts when you install it. Two steps rebuild what came before.
@@ -31,7 +51,8 @@ PC. The project lead pastes the result into the Teamwork Logger window, and each
 It shows when people worked, not what they changed. When several people were in the session, Roblox doesn't record who made the
 change, so that time is listed separately and worth 0 points until your team agrees on a value.
 
-**2. Claude Code sessions, per PC.** This adds the split between hands-on and AI work. Run `/roblox-teamwork-logger:history` on **each**
+**2. Claude Code sessions, per PC.** This adds the split between hands-on and AI work. A message you sent to Claude counts as
+hands-on only if it led to a change. Run `/roblox-teamwork-logger:history` on **each**
 PC you used, then paste the text into the Teamwork Logger window. Time on two PCs at once counts once.
 
 Do both steps for everyone before you compare shares. Someone with only saved versions will look like they did less.
@@ -60,11 +81,14 @@ Points measure time, not quality or how much the work earned.
 - **Nothing counts until the project lead approves it.** Logged time is approved week by week, added and imported work item
   by item. Time logged after an approval waits for a new one. The lead can also decline. The lead approves their own work
   too, and everyone sees that they did.
-- **Clicking isn't work by itself.** A block is hands-on only if you changed something in the game within about 10 minutes
-  of it. Playtesting counts for 30 minutes after your last change; add longer testing as work done outside Studio.
+- **Only changes count as hands-on.** A block counts if you edited a script, or added, removed, moved or set something in the
+  game during it. Clicks, key presses, selecting things and playtesting never count, so an autoclicker earns nothing.
+  Switching the same setting back and forth doesn't count either. Real testing sessions can be added as extra work.
+- **Time from older versions of the logger**, which counted clicks, is left out of hands-on.
 - **AI left running** earns points for 8 hours a day at most.
 - **Days worth a second look are marked CHECK**, for everyone and with the reason: hours of AI with nobody there, the same
-  kinds of things added and removed over and over, many hours with hardly any changes, or more than 16 hours in a day.
+  kinds of things added and removed over and over, many hours with few changes, 4 hours without a 5-minute break, or more
+  than 16 hours in a day.
 
 A CHECK is a question, not proof: honest work can trigger one. No logger can tell whether a change was useful, so look at
 what was made before you approve a week.
@@ -82,7 +106,9 @@ what was made before you approve a week.
 - The project lead can import the version history for everyone, including people who haven't pressed Start logging. Roblox already
   shows that history to everyone who can edit the game.
 - Live logging doesn't start until the project lead turns it on and you press Start logging. Pause stops it at any time.
-- The history script reads only message times from your session logs, and checks its result before writing it.
+- The history script reads only message times and the names of the tools Claude used from your session logs, and checks its
+  result before writing it.
+- The update check asks Claude Code to fetch this repo from GitHub. It sends nothing about you or your game.
 
 What it can't do: stop a teammate with edit access from changing the log with their own script. Only give edit access to
 people you trust, and treat the log as evidence to discuss, not proof.

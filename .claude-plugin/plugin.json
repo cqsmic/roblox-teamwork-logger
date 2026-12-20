@@ -1,7 +1,15 @@
 {
   "name": "roblox-teamwork-logger",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Logs who worked on a Roblox game, per account and device, separates hands-on from AI work, and turns it into shares for splitting revenue.",
   "author": { "name": "cqsmic", "url": "https://github.com/cqsmic" },
-  "keywords": ["roblox", "roblox-studio", "time-tracking", "team", "revenue-share"]
+  "keywords": ["roblox", "roblox-studio", "time-tracking", "team", "revenue-share"],
+  "userConfig": {
+    "auto_update": {
+      "type": "boolean",
+      "title": "Update automatically",
+      "description": "On: new versions are installed into Roblox Studio for you and load the next time you restart Studio. Off: you are only told when there is one.",
+      "default": true
+    }
+  }
 }

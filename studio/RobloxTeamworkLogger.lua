@@ -14,7 +14,8 @@ local STORE = "WorkLog_v1"
 local SLOTS = 288 -- 5-minute blocks in a day, UTC
 -- p = Studio open, t = a version was saved with others in the session, s = saved alone, a = AI working, h = hands-on
 local RANK = { ["."] = 0, p = 1, t = 2, s = 3, a = 4, h = 5 }
-local VERSION = 2 -- of the rules for what counts as hands-on
+local APP = "1.4.0"
+local VERSION = 3 -- of the rules for what counts as hands-on
 local SAVE_EVERY = 120
 local REFRESH_EVERY = 60 -- while the window is open
 local RATES = { hands = 10, ai = 3, alone = 3, together = 0, aiDay = 8 } -- aiDay: AI hours a day that earn points
@@ -25,23 +26,10 @@ local DSS = game:GetService("DataStoreService")
 local CHS = game:GetService("ChangeHistoryService")
 local SES = game:GetService("ScriptEditorService")
 local Studio = game:GetService("StudioService")
-local UIS = game:GetService("UserInputService")
 local Selection = game:GetService("Selection")
 local Http = game:GetService("HttpService") -- only for GenerateGUID
 
-if RunService:IsRunning() then
-	-- A playtest: leave a local note for the Edit copy of this plugin that a person is playing.
-	if RunService:IsClient() then
-		local last = 0
-		UIS.InputBegan:Connect(function()
-			if os.time() - last >= 20 then
-				last = os.time()
-				plugin:SetSetting("PlayInput", last)
-			end
-		end)
-	end
-	return
-end
+if RunService:IsRunning() then return end -- playtesting isn't logged
 
 for _ = 1, 60 do
 	if game.GameId ~= 0 then break end
@@ -140,9 +128,15 @@ local function approvedBy(item)
 	return nil
 end
 
+-- Older versions of this plugin counted clicks and playtesting as hands-on, so that part of their time counts as Studio open.
+local function clean(d, s)
+	if (d.v or 0) >= VERSION then return s or "" end
+	return (pack(expand((string.gsub(s or "", "h", "p")))))
+end
+
 -- The approved and the declined part of one logged day. Time logged after the approval is not in it.
 local function reviewed(d)
-	local function part(x) return x and lead and person(x.by) == person(lead) and x.s or "" end
+	local function part(x) return x and lead and person(x.by) == person(lead) and clean(d, x.s) or "" end
 	return part(d.ok), part(d.no)
 end
 
@@ -153,8 +147,14 @@ local function oddities(s, x)
 	if hands + ai > 16 then table.insert(out, string.format("active %.1f h in one day", hands + ai)) end
 	if ai >= 6 and hands < ai / 10 then table.insert(out, string.format("AI ran %.1f h with almost nobody there", ai)) end
 	if x then
-		if x.old and hands > 0 then table.insert(out, "an older logger version counted plain clicks as work") end
-		if not x.old and hands >= 3 and x.byHand < hands * 4 then table.insert(out, string.format("%.1f h hands-on but only %d changes by hand", hands, x.byHand)) end
+		if x.old then table.insert(out, "an older logger version counted clicks as hands-on, so that time is left out") end
+		local row, longest = 0, 0
+		for _, ch in expand(s) do
+			row = ch == "h" and row + 1 or 0
+			longest = math.max(longest, row)
+		end
+		if longest >= 48 then table.insert(out, string.format("changes every 5 minutes for %.1f h without a break", longest / 12)) end
+		if hands >= 3 and x.byHand < hands * 24 then table.insert(out, string.format("%.1f h hands-on but only %d changes by hand", hands, x.byHand)) end
 		if x.churn >= 3 then table.insert(out, string.format("the same kinds of things added and removed again and again, for %d h", x.churn)) end
 	end
 	return out
@@ -183,13 +183,14 @@ local function totals(accounts, rates, from, to)
 						local x = extra[day] or { byHand = 0, churn = 0, edits = 0, parts = {}, yes = "", no = "" }
 						extra[day] = x
 						byDay[day] = merge(byDay[day], yes)
-						logged[day] = merge(logged[day], d.s)
+						local s = clean(d, d.s)
+						logged[day] = merge(logged[day], s)
 						x.yes, x.no = merge(x.yes, yes), merge(x.no, no)
-						x.old = x.old or not d.v
+						x.old = x.old or (d.v or 0) < VERSION and string.find(d.s, "h") ~= nil
 						for _, n in d.m or {} do x.byHand += n end
 						for _, n in d.c or {} do x.churn += n end
 						for _, n in d.e or {} do x.edits += n end
-						table.insert(x.parts, { uid = uid, id = id, day = day, s = noOpen(d.s) })
+						table.insert(x.parts, { uid = uid, id = id, day = day, s = noOpen(s) })
 					elseif ok then
 						byDay[day] = merge(byDay[day], d.s)
 					else
@@ -344,31 +345,12 @@ local function edit(name)
 	if name then b.scripts[name] = true end
 end
 
--- Clicking around isn't work by itself. A block counts as hands-on only if you also changed something in it, or within the
--- two blocks (10 minutes) before or after it.
-local touched, changed = {}, {}
-local function settle()
-	local now = os.time() // 300
-	for i = now - 2, now do
-		if touched[i] then
-			for j = i - 2, i + 2 do
-				if changed[j] then mark("h", i * 300) break end
-			end
-		end
-	end
-end
-local function touch()
-	if not active() then return end
-	touched[os.time() // 300] = true
-	settle()
-end
+-- Hands-on means you changed something in the game. Clicks, key presses, selecting and playtesting never count.
 local function change(name)
 	if not active() then return end
-	local now = os.time() // 300
-	touched[now], changed[now] = true, true
+	mark("h")
 	bucket().byHand += 1
 	edit(name)
-	settle()
 end
 
 -- Counts what gets added and removed, by kind of object, hour by hour. An hour where nearly all of it cancels out is churn.
@@ -406,10 +388,10 @@ local function on(sig, fn) table.insert(conns, sig:Connect(fn)) end
 
 local function listen()
 	-- Teammates' live changes arrive here too, so adding and removing only counts during my own recordings (or my AI's).
-	local recording, recorded = false, 0
+	local recording, recorded, began, altered = false, 0, 0, -1
 	local function ours() return recording or os.clock() - recorded < 1 end
 	on(CHS.OnRecordingStarted, function(name)
-		recording = true
+		recording, began = true, os.clock()
 		if string.find(name, "^Assistant") then
 			aiOpen, lastAI = true, os.clock()
 			mark("a")
@@ -420,19 +402,35 @@ local function listen()
 		local ai = string.find(name, "^Assistant") ~= nil
 		if ai then aiOpen, lastAI = false, os.clock() end
 		if ai then mark("a") end
-		if op == Enum.FinishRecordingOperation.Commit then (ai and edit or change)() end
+		if op ~= Enum.FinishRecordingOperation.Commit then return end
+		if ai then edit() return end
+		-- An edit in which nothing was added, removed or set isn't work. Terrain is the exception: its changes can't be seen here.
+		local start = began
+		task.delay(0.5, function()
+			if altered >= start or string.find(string.lower(name), "terrain") then change() end
+		end)
 	end)
-	local function human() if byPerson() then touch() end end
 	local fresh = setmetatable({}, { __mode = "k" }) -- just added: Studio selects what you insert or paste
 	for _, name in { "Workspace", "Lighting", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "SoundService" } do
 		local place = game:GetService(name)
 		on(place.DescendantAdded, function(d)
-			if ours() then tally(d, 1) elseif byPerson() then fresh[d] = os.clock() end
+			if ours() then
+				altered = os.clock()
+				tally(d, 1)
+			elseif byPerson() then 
+				fresh[d] = os.clock()
+			end
 		end)
-		on(place.DescendantRemoving, function(d) if ours() then tally(d, 2) end end)
+		on(place.DescendantRemoving, function(d)
+			if ours() then
+				altered = os.clock()
+				tally(d, 2)
+			end
+		end)
 	end
 	-- Edits in the Properties window, on what you have selected.
 	local watch, lastSeen = {}, 0
+	local values = setmetatable({}, { __mode = "k" }) -- what each property was set to, so switching it back and forth doesn't count
 	on(Selection.SelectionChanged, function()
 		for _, c in watch do c:Disconnect() end
 		watch = {}
@@ -443,17 +441,25 @@ local function listen()
 				change()
 			end
 			if inst:IsA("Camera") or inst == workspace then continue end -- these change by themselves
-			table.insert(watch, inst.Changed:Connect(function()
-				if byPerson() and os.clock() - lastSeen > 2 then
+			table.insert(watch, inst.Changed:Connect(function(prop)
+				if not byPerson() then return end
+				local ok, value = pcall(function() return tostring((inst :: any)[prop]) end)
+				if not ok then return end
+				local seen = values[inst] or {}
+				values[inst] = seen
+				local key = prop .. "=" .. value
+				if seen[key] then return end
+				seen[key] = true
+				altered = os.clock()
+				if os.clock() - lastSeen > 2 then
 					lastSeen = os.clock()
 					change()
+				else
+					mark("h")
 				end
 			end))
 		end
 	end)
-	on(UIS.InputBegan, human)
-	on(Selection.SelectionChanged, human)
-	on(Studio:GetPropertyChangedSignal("ActiveScript"), human)
 	local lastEdit = {}
 	on(SES.TextDocumentDidChange, function(doc, changes)
 		local src = Studio.ActiveScript
@@ -469,7 +475,7 @@ local function listen()
 					lastEdit[src] = os.clock()
 					change(src.Name)
 				else
-					touch()
+					mark("h")
 				end
 				break
 			end
@@ -491,9 +497,14 @@ local function save()
 				dev = { n = n, label = "Device " .. n, first = now, days = {} }
 				rec.devices[deviceId] = dev
 			end
-			dev.last = now
+			dev.last, dev.app = now, APP
 			for day, b in mine do
-				local d = dev.days[day] or { s = "", v = VERSION }
+				local d = dev.days[day] or { s = "" }
+				if (d.v or 0) < VERSION then
+					d.s = clean(d, d.s)
+					for _, part in { d.ok or false, d.no or false } do if part then part.s = clean(d, part.s) end end
+					d.v = VERSION
+				end
 				d.s = merge(d.s, pack(b.slots))
 				d.e = d.e or {}
 				d.e[session] = math.max(d.e[session] or 0, b.edits)
@@ -771,6 +782,22 @@ local function comma(n)
 end
 local function hrs(n) return string.format("%.1f h", n) end
 local function nameOf(uid) return names[uid] or tostring(uid) end
+-- "1.10.0" is newer than "1.9.0". Copies from before 1.4.0 don't say their version.
+local function older(a, b)
+	local x, y = string.split(a or "0", "."), string.split(b or "0", ".")
+	for i = 1, 3 do
+		local m, n = tonumber(x[i]) or 0, tonumber(y[i]) or 0
+		if m ~= n then return m < n end
+	end
+	return false
+end
+local function newestApp()
+	local best = APP
+	for _, rec in records do
+		for _, d in rec.devices or {} do if older(best, d.app) then best = d.app end end
+	end
+	return best
+end
 local function dayName(day)
 	local y, m, d = string.match(day, "(%d+)-(%d+)-(%d+)")
 	return os.date("!%d %b", DateTime.fromUniversalTime(tonumber(y), tonumber(m), tonumber(d), 12).UnixTimestamp)
@@ -884,7 +911,7 @@ local function drawPeople()
 		end
 		for _, d in t.devices do
 			local who = #r.accounts > 1 and (nameOf(d.uid) .. ", ") or ""
-			item(who .. d.dev.label .. ": " .. (d.alone + d.together > 0 and (hrs(d.alone) .. " alone, " .. hrs(d.together) .. " with others") or (hrs(d.hands) .. " hands-on, " .. hrs(d.ai) .. " AI")) .. ", last " .. (d.dev.imp and "import " or "used ") .. os.date("%d %b %H:%M", d.dev.last or 0) .. (d.dev.imp and noteOf(d.dev, d.uid) or ""), d.dev, d.ok, d.uid, "device", d.id)
+			item(who .. d.dev.label .. ": " .. (d.alone + d.together > 0 and (hrs(d.alone) .. " alone, " .. hrs(d.together) .. " with others") or (hrs(d.hands) .. " hands-on, " .. hrs(d.ai) .. " AI")) .. (not d.dev.imp and older(d.dev.app, newestApp()) and ", old logger version: needs an update" or "") .. ", last " .. (d.dev.imp and "import " or "used ") .. os.date("%d %b %H:%M", d.dev.last or 0) .. (d.dev.imp and noteOf(d.dev, d.uid) or ""), d.dev, d.ok, d.uid, "device", d.id)
 			if not d.dev.no then odd(d.odd) end
 		end
 		for _, w in t.work do
@@ -1034,6 +1061,10 @@ function draw()
 		local title = (paused and "PAUSED: " or "Logging ") .. nameOf(me) .. " on " .. (dev and dev.label or "this device")
 		local line = label(head, title .. "  (" .. status .. ")", 15, paused and C.warn or C.good, true)
 		headLine = function() line.Text = title .. "  (" .. status .. ")" end
+		local new = newestApp()
+		if older(APP, new) then
+			label(head, "Update available: your team uses version " .. new .. ", you have " .. APP .. ". Restart Studio to load it. If this message stays, run /roblox-teamwork-logger:setup in Claude Code.", 13, C.warn, true)
+		end
 		label(head, RECORDS, 12, C.dim)
 		local hb = rowOf(head)
 		button(hb, paused and "Resume" or "Pause", 80, function()
@@ -1107,17 +1138,6 @@ function begin()
 			since += 10
 			if active() then
 				mark("p")
-				local play = plugin:GetSetting("PlayInput")
-				-- Playtest input counts as a person's if they changed something in the last 30 minutes, and AI hasn't been
-				-- driving Studio in the last 5.
-				if type(play) == "number" and os.time() - play < 60 then
-					if os.clock() - lastAI <= 300 then
-						mark("a")
-					else
-						local now = os.time() // 300
-						for i = now - 6, now do if changed[i] then mark("h") break end end
-					end
-				end
 				churnCheck()
 				for _, p in Players:GetPlayers() do
 					if p.UserId ~= me and p.UserId > 0 then joinTeam(p.UserId) end

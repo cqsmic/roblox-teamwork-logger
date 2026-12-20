@@ -3,13 +3,15 @@
     python worklog_history.py                                        list project folders
     python worklog_history.py --project my-game --name "Home PC"     write the text to import
 
-Session logs can contain private text and keys, so this reads only the time and type of each message. The result holds
+Session logs can contain private text and keys, so this reads only the time and type of each message, and
+the names of the tools Claude used, not what it did with them. The result holds
 dates, the letters h, a and ".", numbers, a random PC id and the name you type. It is checked before it is written.
 No web requests.
 
 Blocks are 5 minutes, in UTC:
-  h = hands-on: a person sent a message in that block or the next one
-  a = AI working with no message from a person
+  h = hands-on: a person sent a message in that block or the next one, and Claude then changed a file, the game or a model.
+      Messages that led to no change don't count.
+  a = AI working
 """
 import argparse, collections, datetime as dt, itertools, json, os, re, secrets, sys
 from pathlib import Path
@@ -46,6 +48,13 @@ def mark(t, ch):
     if ch == "h" or day[i] == ".":
         day[i] = ch
 
+# Tools that change something. Shell commands are left out: their name doesn't say whether they changed anything.
+CHANGES = re.compile(r"^(Write|Edit|MultiEdit|NotebookEdit)$|multi_edit|execute_luau|insert_asset|generate_|upload|store_image|execute_blender")
+
+def changed(d):
+    content = (d.get("message") or {}).get("content")
+    return any(isinstance(b, dict) and b.get("type") == "tool_use" and CHANGES.search(str(b.get("name"))) for b in (content if isinstance(content, list) else []))
+
 def by_person(d):
     """True only for messages marked as sent by a person, not tool results, notices or other sessions."""
     if d.get("type") != "user" or d.get("isMeta") or d.get("isSidechain"):
@@ -53,6 +62,7 @@ def by_person(d):
     o = d.get("origin")
     return (o.get("kind") if isinstance(o, dict) else o) == "human"
 
+sessions = collections.defaultdict(list)
 for folder in chosen:
     for f in folder.rglob("*.jsonl"):
         with open(f, encoding="utf-8", errors="ignore") as lines:
@@ -64,11 +74,23 @@ for folder in chosen:
                     t = dt.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).astimezone(dt.timezone.utc)
                 except (ValueError, KeyError, AttributeError, TypeError):
                     continue
+                events = sessions[d.get("sessionId") or f.stem]
                 if d["type"] == "assistant":
                     mark(t, "a")
+                    if changed(d):
+                        events.append((t, "change"))
                 elif "subagents" not in f.parts and by_person(d):
-                    mark(t, "h")
-                    mark(t - dt.timedelta(minutes=5), "h")
+                    events.append((t, "message"))
+
+for events in sessions.values():
+    asked = None
+    for t, what in sorted(events):
+        if what == "message":
+            asked = t
+        elif asked:
+            mark(asked, "h")
+            mark(asked - dt.timedelta(minutes=5), "h")
+            asked = None
 
 if not days:
     sys.exit("No dated messages in those folders.")

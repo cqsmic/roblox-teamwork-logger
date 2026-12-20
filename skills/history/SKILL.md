@@ -16,5 +16,5 @@ It only sees work done with Claude Code on this computer, under this computer lo
    text into **Paste history here**, and press **Import**. It then needs the project lead's approval.
 
 Don't open the session logs yourself or quote from them: they can contain private text and keys. The script reads only
-message times and types. Don't change the text file: the hours have to match what the script found. Hours it can't see
+message times, message types and tool names. Don't change the text file: the hours have to match what the script found. Hours it can't see
 (manual Studio work, Blender, other apps) go in "Add work done outside Studio".
